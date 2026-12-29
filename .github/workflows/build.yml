@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-15-intel
 
     steps:
       - name: checkout
@@ -19,14 +19,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: select xcode 26.3
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+
       - name: show xcode version
         run: xcodebuild -version
 
       - name: install ldid
         run: |
+          case "$(uname -m)" in
+            arm64) asset=ldid_macosx_arm64 ;;
+            x86_64) asset=ldid_macosx_x86_64 ;;
+            *) echo "unsupported architecture: $(uname -m)"; exit 1 ;;
+          esac
           mkdir -p "$HOME/.local/bin"
           curl -fsSL -o "$HOME/.local/bin/ldid" \
-            https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64
+            "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$asset"
           chmod +x "$HOME/.local/bin/ldid"
           "$HOME/.local/bin/ldid" -v
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
