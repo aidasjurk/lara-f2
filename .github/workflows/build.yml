@@ -36,7 +36,6 @@ jobs:
           curl -fsSL -o "$HOME/.local/bin/ldid" \
             "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/$asset"
           chmod +x "$HOME/.local/bin/ldid"
-          "$HOME/.local/bin/ldid" -v
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: build
