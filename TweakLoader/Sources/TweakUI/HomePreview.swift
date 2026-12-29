@@ -159,69 +159,105 @@ struct HomePreview: View {
             .map { "com.apple." + $0 }.filter { state.icons.images[$0] != nil }
     }
 
+    private var header: some View {
+        HStack(spacing: 5) {
+            if expanded {
+                Text(state.icons.name).font(.headline).lineLimit(1)
+                Spacer()
+            } else {
+                Text(previewName.map { "Preview · " + $0 } ?? "Home preview")
+                    .font(.subheadline.bold()).lineLimit(1)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.black.opacity(0.48), in: Capsule())
+                    .accessibilityIdentifier("previewTitle")
+                Spacer()
+            }
+            Button(action: resize) {
+                Image(systemName: expanded ? "xmark" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .bold)).frame(width: 34, height: 34)
+                    .background(.black.opacity(0.48), in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel(expanded ? "Close preview" : "Expand preview")
+                .accessibilityIdentifier(expanded ? "closePreview" : "resizePreview").padding(.leading, 6)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.leading, 14).padding(.trailing, 6)
+    }
+
+    private func pageDots(pages: Int, selected: Int) -> some View {
+        Button { page = (selected + 1) % pages } label: {
+            HStack(spacing: 5) {
+                let start = min(max(0, selected - 3), max(0, pages - 7))
+                ForEach(start..<min(start + 7, pages), id: \.self) { n in
+                    Circle().fill(selected == n ? tint : .white.opacity(0.44)).frame(width: 6, height: 6)
+                }
+            }.padding(.horizontal, 16).frame(height: 25).contentShape(Rectangle())
+        }.accessibilityLabel("Page \(selected + 1) of \(pages)").accessibilityIdentifier(expanded ? "expandedNextPage" : "nextPage")
+    }
+
+    private func dockRow(side: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(dock, id: \.self) { id in
+                if let data = state.icons.images[id] {
+                    AppTile(id: id, data: data, state: state, size: side, dock: true)
+                }
+            }
+        }.frame(height: expanded ? 88 : 57)
+            .background(tint.opacity(state.settings[.accent] == nil ? 0.23 : 0.6),
+                        in: RoundedRectangle(cornerRadius: expanded ? 34 : 21, style: .continuous))
+            .padding(.horizontal, 10).padding(.bottom, 10)
+    }
+
+    private func pageArea(area: GeometryProxy, ids: [String], capacity: Int,
+                          selected: Int, pages: Int, side: CGFloat) -> some View {
+        let w: CGFloat = max(1, area.size.width)
+        let drag: CGFloat = reduceMotion ? 0 : max(-1, min(1, translation / w))
+        let turn: Double = state.number(.rotation) *
+            (state.settings[.reverse] == "true" ? -1.0 : 1.0)
+        return ForEach(max(0, selected - 1)...min(pages - 1, selected + 1), id: \.self) { index in
+            let position: CGFloat = CGFloat(index - selected) + drag
+            let slice: [String] = Array(ids.dropFirst(index * capacity).prefix(capacity))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns),
+                      spacing: compact ? 3 : (expanded ? 22 : 10)) {
+                ForEach(Array(slice.enumerated()), id: \.element) { i, id in
+                    if let data = state.icons.images[id] {
+                        AppTile(id: id, data: data, state: state, size: side)
+                            .rotationEffect(.degrees(state.number(.tilt) * (i.isMultiple(of: 2) ? 1.0 : -1.0)))
+                            .offset(y: state.number(.gravity) * (0.3 + 0.7 * abs(sin(Double(i) * 2))))
+                    }
+                }
+            }
+            .padding(.horizontal, expanded ? 18 : 12)
+            .frame(width: w, height: area.size.height, alignment: expanded ? .top : .center)
+            .offset(y: -state.number(.gravity) * 0.48)
+            .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.46), value: state.number(.gravity))
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : -Double(position) * turn), axis: (0, 1, 0), perspective: 0.6)
+            .opacity(max(0, 1 - abs(position)))
+            .offset(x: position * w)
+            .accessibilityHidden(index != selected)
+        }
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let wide = proxy.size.height < 230
-            let rows = expanded ? max(1, min(5, Int((proxy.size.height - 150) / 96))) : (wide ? 1 : 2)
-            let capacity = rows * columns
-            let ids = grid
-            let pages = max(1, (ids.count + capacity - 1) / capacity)
-            let selected = min(page, pages - 1)
-            let scale = state.options.scale ?? 1
+            let wide: Bool = proxy.size.height < 230
+            let rows: Int = expanded ? max(1, min(5, Int((proxy.size.height - 150) / 96))) : (wide ? 1 : 2)
+            let capacity: Int = rows * columns
+            let ids: [String] = grid
+            let pages: Int = max(1, (ids.count + capacity - 1) / capacity)
+            let selected: Int = min(page, pages - 1)
+            let scale: Double = state.options.scale ?? 1
             // Compress the upper end only when space is tight, keeping each slider step visible.
-            let cell = max(1, (proxy.size.width - 42) / CGFloat(columns))
-            let natural = min(expanded ? 57.0 : 39.0, cell * 0.78)
-            let maximum = min(expanded ? 71.0 : 46.0, cell * 0.94)
-            let side = scale <= 1 ? natural : (natural + (maximum - natural) * (scale - 1) * 2) / scale
+            let cell: CGFloat = max(1, (proxy.size.width - 42) / CGFloat(columns))
+            let natural: CGFloat = min(expanded ? 57.0 : 39.0, cell * 0.78)
+            let maximum: CGFloat = min(expanded ? 71.0 : 46.0, cell * 0.94)
+            let side: CGFloat = scale <= 1 ? natural :
+                (natural + (maximum - natural) * CGFloat(scale - 1) * 2) / CGFloat(scale)
             VStack(spacing: 0) {
-                HStack(spacing: 5) {
-                    if expanded {
-                        Text(state.icons.name).font(.headline).lineLimit(1)
-                        Spacer()
-                    } else {
-                        Text(previewName.map { "Preview · " + $0 } ?? "Home preview")
-                            .font(.subheadline.bold()).lineLimit(1)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.black.opacity(0.48), in: Capsule())
-                            .accessibilityIdentifier("previewTitle")
-                        Spacer()
-                    }
-                    Button(action: resize) {
-                        Image(systemName: expanded ? "xmark" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 12, weight: .bold)).frame(width: 34, height: 34)
-                            .background(.black.opacity(0.48), in: Circle())
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel(expanded ? "Close preview" : "Expand preview")
-                        .accessibilityIdentifier(expanded ? "closePreview" : "resizePreview").padding(.leading, 6)
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.leading, 14).padding(.trailing, 6)
+                header
                 GeometryReader { area in
-                    let w = max(1, area.size.width)
-                    let drag = reduceMotion ? 0 : max(-1, min(1, translation / w))
-                    let turn = state.number(.rotation) * (state.settings[.reverse] == "true" ? -1 : 1)
-                    ForEach(max(0, selected - 1)...min(pages - 1, selected + 1), id: \.self) { index in
-                        let position = CGFloat(index - selected) + drag
-                        let slice = Array(ids.dropFirst(index * capacity).prefix(capacity))
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns),
-                                  spacing: compact ? 3 : (expanded ? 22 : 10)) {
-                            ForEach(Array(slice.enumerated()), id: \.element) { i, id in
-                                if let data = state.icons.images[id] {
-                                    AppTile(id: id, data: data, state: state, size: side)
-                                        .rotationEffect(.degrees(state.number(.tilt) * (i.isMultiple(of: 2) ? 1 : -1)))
-                                        .offset(y: state.number(.gravity) * (0.3 + 0.7 * abs(sin(Double(i) * 2))))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, expanded ? 18 : 12)
-                        .frame(width: w, height: area.size.height, alignment: expanded ? .top : .center)
-                        .offset(y: -state.number(.gravity) * 0.48)
-                        .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.46), value: state.number(.gravity))
-                        .rotation3DEffect(.degrees(reduceMotion ? 0 : -position * turn), axis: (0, 1, 0), perspective: 0.6)
-                        .opacity(max(0, 1 - abs(position)))
-                        .offset(x: position * w)
-                        .accessibilityHidden(index != selected)
-                    }
+                    pageArea(area: area, ids: ids, capacity: capacity,
+                             selected: selected, pages: pages, side: side)
                 }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 12).updating($translation) { value, delta, _ in
@@ -238,26 +274,10 @@ struct HomePreview: View {
                     if old == nil && new != nil && pages > 1 { page = selected == 0 ? 1 : 0 }
                 }
                 if pages > 1 {
-                    Button { page = (selected + 1) % pages } label: {
-                        HStack(spacing: 5) {
-                            let start = min(max(0, selected - 3), max(0, pages - 7))
-                            ForEach(start..<min(start + 7, pages), id: \.self) { n in
-                                Circle().fill(selected == n ? tint : .white.opacity(0.44)).frame(width: 6, height: 6)
-                            }
-                        }.padding(.horizontal, 16).frame(height: 25).contentShape(Rectangle())
-                    }.accessibilityLabel("Page \(selected + 1) of \(pages)").accessibilityIdentifier(expanded ? "expandedNextPage" : "nextPage")
+                    pageDots(pages: pages, selected: selected)
                 }
                 if !dock.isEmpty && !wide {
-                    HStack(spacing: 0) {
-                        ForEach(dock, id: \.self) { id in
-                            if let data = state.icons.images[id] {
-                                AppTile(id: id, data: data, state: state, size: side, dock: true)
-                            }
-                        }
-                    }.frame(height: expanded ? 88 : 57)
-                        .background(tint.opacity(state.settings[.accent] == nil ? 0.23 : 0.6),
-                                    in: RoundedRectangle(cornerRadius: expanded ? 34 : 21, style: .continuous))
-                        .padding(.horizontal, 10).padding(.bottom, 10)
+                    dockRow(side: side)
                 }
             }
         }
